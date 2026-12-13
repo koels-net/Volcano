@@ -1,5 +1,7 @@
 # Volcano
 
+> Volcano's changes were made with help from Claude, Anthropic's AI coding assistant.
+
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 Volcano is a fork of [Geyser](https://github.com/GeyserMC/Geyser) by GeyserMC, a bridge that lets Minecraft: Bedrock Edition players join Minecraft: Java Edition servers. It focuses on the problems Bedrock players notice most on Java servers:
@@ -20,8 +22,6 @@ Tuning (JVM system properties):
 | `Geyser.RakSessionTimeout` | `10000` | Milliseconds without traffic before a Bedrock player is disconnected. Raise for players on unreliable connections. |
 | `Geyser.RakPacketLimit` | `120` | Datagrams per address per 10ms before excess is dropped (connected players) or the address is blocked for 10s (everyone else). |
 | `Geyser.NetherNetStallSeconds` | `30` | Seconds a NetherNet connection may go without delivering data before it's closed. `0` turns this off. |
-
-Volcano's changes were made with help from Claude, Anthropic's AI coding assistant.
 
 The rest of this README is Geyser's.
 
