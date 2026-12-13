@@ -65,6 +65,7 @@ import org.geysermc.mcprotocollib.protocol.data.game.entity.Effect;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.attribute.AttributeType;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.attribute.ModifierOperation;
 import org.geysermc.mcprotocollib.protocol.data.game.entity.player.ResolvableProfile;
+import org.geysermc.mcprotocollib.protocol.data.game.entity.player.GameMode;
 import org.geysermc.mcprotocollib.protocol.data.game.item.ItemStack;
 import org.geysermc.mcprotocollib.protocol.data.game.item.component.AdventureModePredicate;
 import org.geysermc.mcprotocollib.protocol.data.game.item.component.DataComponentTypes;
@@ -296,9 +297,14 @@ public final class ItemTranslator {
 
         translateCustomItem(session, count, components, builder, bedrockItem);
 
-        // Translate the canDestroy and canPlaceOn Java components
-        AdventureModePredicate canDestroy = components.get(DataComponentTypes.CAN_BREAK);
-        AdventureModePredicate canPlaceOn = components.get(DataComponentTypes.CAN_PLACE_ON);
+        // Translate the canDestroy and canPlaceOn Java components.
+        // Bedrock always lists these in the tooltip. They only change what the client allows in adventure mode, so
+        // outside of it, leave them out when Java hides them (the player inventory is resent when that changes).
+        boolean adventure = session.getGameMode() == GameMode.ADVENTURE;
+        AdventureModePredicate canDestroy = adventure || tooltip.showInTooltip(DataComponentTypes.CAN_BREAK)
+            ? components.get(DataComponentTypes.CAN_BREAK) : null;
+        AdventureModePredicate canPlaceOn = adventure || tooltip.showInTooltip(DataComponentTypes.CAN_PLACE_ON)
+            ? components.get(DataComponentTypes.CAN_PLACE_ON) : null;
         String[] canBreak = getCanModify(session, canDestroy);
         String[] canPlace = getCanModify(session, canPlaceOn);
         if (canBreak != null) {

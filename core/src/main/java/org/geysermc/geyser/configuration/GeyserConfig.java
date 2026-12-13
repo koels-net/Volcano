@@ -175,6 +175,33 @@ public interface GeyserConfig {
         @Comment("Settings for the external signaling service. Only used in the \"nxs\" and \"hybrid\" modes, or when built-in signaling cannot run.")
         NxsConfig nxs();
 
+        @Comment("Settings for discovery and connections on the local network, independent of builtin or nxs signaling.")
+        LanDiscoveryConfig lanDiscovery();
+
+        @ConfigSerializable
+        interface LanDiscoveryConfig {
+            @Comment("""
+                Answer Bedrock LAN discovery on UDP 7551. Only one process per address may own that port.
+                Disabled by default; enable only on trusted local networks and restrict both UDP ports with a firewall.
+                Xbox compatibility requires signed login data and this server's nonce when the LAN offer has no
+                transport identity. The public server-lifetime nonce does not prevent a live relay or same-lifetime replay.""")
+            @DefaultBoolean(false)
+            boolean enabled();
+
+            @Comment("""
+                Address used for LAN discovery broadcasts. 0.0.0.0 receives broadcasts on all IPv4 interfaces;
+                restrict access to trusted LAN interfaces with a firewall. This is not a public Internet listener.""")
+            @DefaultString("0.0.0.0")
+            String address();
+
+            @Comment("""
+                Fixed UDP port for LAN WebRTC connections, bound on bedrock.address.
+                Must differ from webrtc-port and discovery port 7551. No ephemeral fallback is used.""")
+            @DefaultNumeric(19134)
+            @NumericRange(from = 1, to = 65535)
+            int icePort();
+        }
+
         enum Mode {
             BUILTIN,
             NXS,
@@ -234,7 +261,9 @@ public interface GeyserConfig {
     interface BedrockConfig extends BedrockListener {
         @Comment("""
                 The IP address that Geyser will bind on to listen for incoming Bedrock connections.
-                Generally, you should only change this if you want to limit what IPs can connect to your server.""")
+                Generally, you should only change this if you want to limit what IPs can connect to your server.
+                With NetherNet, 0.0.0.0 accepts IPv4 and IPv6 alike, so players with IPv6 may connect over it. To keep
+                them on IPv4, set this to this machine's IPv4 address, or list only IPv4 addresses in "advertise-addresses".""")
         @NonNull
         @Override
         @DefaultString("0.0.0.0")
@@ -371,10 +400,10 @@ public interface GeyserConfig {
     interface MotdConfig {
         @Comment("""
             The MOTD that will be broadcasted to Minecraft: Bedrock Edition clients. This is irrelevant if "passthrough-motd" is set to true.
-            If either of these are empty, the respective string will default to "Geyser\"""")
-        @DefaultString("Geyser")
+            If either of these are empty, the respective string will default to "Volcano\"""")
+        @DefaultString("Volcano")
         String primaryMotd();
-        @DefaultString("Another Geyser server.")
+        @DefaultString("Another Volcano server.")
         String secondaryMotd();
 
         @Comment("Whether Geyser should relay the MOTD from the Java server to Bedrock players.")
@@ -407,7 +436,7 @@ public interface GeyserConfig {
     interface GameplayConfig {
 
         @Comment("The server name that will be sent to Minecraft: Bedrock Edition clients. This is visible in both the pause menu and the settings menu.")
-        @DefaultString("Geyser")
+        @DefaultString("Volcano")
         String serverName();
 
         @Comment("""

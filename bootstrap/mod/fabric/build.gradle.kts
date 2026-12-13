@@ -76,7 +76,7 @@ tasks {
                 include("LICENSE")
             }
         )
-        archiveBaseName.set("Geyser-Fabric")
+        archiveBaseName.set("Volcano-Fabric")
     }
 }
 

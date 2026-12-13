@@ -3,4 +3,4 @@
 	url = https://github.com/GeyserMC/mappings.git
 [submodule "core/src/main/resources/languages"]
 	path = core/src/main/resources/languages
-	url = https://github.com/GeyserMC/languages.git
+	url = https://github.com/koels-net/languages.git

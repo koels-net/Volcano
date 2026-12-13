@@ -37,7 +37,9 @@ import org.geysermc.geyser.GeyserImpl;
 import org.geysermc.geyser.inventory.Container;
 import org.geysermc.geyser.inventory.Inventory;
 import org.geysermc.geyser.inventory.LecternContainer;
+import org.geysermc.geyser.level.block.Blocks;
 import org.geysermc.geyser.level.block.type.Block;
+import org.geysermc.geyser.level.block.type.ChestBlock;
 import org.geysermc.geyser.level.block.type.BlockState;
 import org.geysermc.geyser.registry.BlockRegistries;
 import org.geysermc.geyser.session.GeyserSession;
@@ -98,7 +100,7 @@ public class BlockInventoryHolder extends InventoryHolder {
         }
 
         // Check if we'd be using the same virtual inventory position.
-        Vector3i position = InventoryUtils.findAvailableWorldSpace(session);
+        Vector3i position = findAvailableWorldSpace(session);
         if (Objects.equals(position, previous.getHolderPosition())) {
             return true;
         } else {
@@ -114,7 +116,7 @@ public class BlockInventoryHolder extends InventoryHolder {
             return true;
         }
 
-        Vector3i position = InventoryUtils.findAvailableWorldSpace(session);
+        Vector3i position = findAvailableWorldSpace(session);
         if (position == null) {
             return false;
         }
@@ -130,6 +132,13 @@ public class BlockInventoryHolder extends InventoryHolder {
         setCustomName(session, position, container, defaultJavaBlockState);
 
         return true;
+    }
+
+    private Vector3i findAvailableWorldSpace(GeyserSession session) {
+        Block block = defaultJavaBlockState.block();
+        // Chests and ender chests have a lid the client won't open under a solid block
+        boolean chest = block instanceof ChestBlock || block == Blocks.ENDER_CHEST;
+        return InventoryUtils.findAvailableWorldSpace(session, chest, false);
     }
 
     protected boolean canUseRealBlock(GeyserSession session, Container container) {
@@ -162,8 +171,17 @@ public class BlockInventoryHolder extends InventoryHolder {
      * a block to hold the inventory that's wildly out of range.
      */
     protected boolean checkInteractionPosition(GeyserSession session) {
-        return session.getLastInteractionPlayerPosition().distance(session.getPlayerEntity().position()) < 2;
+        // The click must also be recent. Otherwise a plugin menu opened by a command while standing next to a chest the
+        // player opened earlier would use that chest, skipping the opening delay virtual inventories get.
+        return System.currentTimeMillis() - session.getLastInteractionTime() < REAL_BLOCK_INTERACTION_MILLIS
+            && session.getLastInteractionPlayerPosition().distance(session.getPlayerEntity().position()) < 2;
     }
+
+    /**
+     * How long after clicking a block an inventory the server opens may use that block, instead of a fake one.
+     * Generous, so slow servers still get the real block for the chest the player clicked.
+     */
+    private static final long REAL_BLOCK_INTERACTION_MILLIS = 3000;
 
     /**
      * @return true if this Java block ID can be used for player inventory.

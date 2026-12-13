@@ -26,6 +26,7 @@
 package org.geysermc.geyser.translator.text;
 
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.ObjectComponent;
 import net.kyori.adventure.text.TranslatableComponent;
 import net.kyori.adventure.text.TranslationArgument;
 import net.kyori.adventure.text.flattener.ComponentFlattener;
@@ -142,6 +143,15 @@ public class MessageTranslator {
                 // append tail
                 if (lastIdx < translated.length()) {
                     consumer.accept(Component.text(translated.substring(lastIdx)));
+                }
+            })
+            // Sprite and player head objects (Java 1.21.9+) can't be drawn inline on Bedrock. Adventure's default turns them
+            // into text like "[item/barrier]", which clutters chat, lore and dialog buttons; use the fallback text
+            // the server gave instead, or leave them out.
+            .complexMapper(ObjectComponent.class, (object, consumer) -> {
+                Component fallback = object.fallback();
+                if (fallback != null) {
+                    consumer.accept(fallback);
                 }
             })
             .build();

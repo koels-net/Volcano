@@ -25,7 +25,11 @@
 
 package org.geysermc.geyser.network.translators.chat;
 
+import net.kyori.adventure.key.Key;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.object.ObjectContents;
+import org.cloudburstmc.nbt.NbtMap;
+import org.cloudburstmc.nbt.NbtType;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextColor;
 import net.kyori.adventure.text.format.TextDecoration;
@@ -39,6 +43,7 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
 
@@ -194,5 +199,23 @@ public class MessageTranslatorTest {
     @MethodSource("wrapLinesCases")
     public void wrapLines(String input, int width, String expected) {
         Assertions.assertEquals(expected, MessageTranslator.wrapLines(input, width));
+    }
+
+    @Test
+    public void objectComponentsUseFallbackOrNothing() {
+        // https://github.com/GeyserMC/Geyser/issues/6499 - a dialog button label with a sprite in front of the text
+        NbtMap label = NbtMap.builder()
+            .putString("atlas", "minecraft:items")
+            .putString("sprite", "minecraft:item/barrier")
+            .putList("extra", NbtType.STRING, List.of(" Hello world"))
+            .build();
+        String converted = MessageTranslator.convertMessage(MessageTranslator.componentFromNbtTag(label), "en_us");
+        Assertions.assertEquals("§r Hello world", converted);
+
+        Component withFallback = Component.text("Click ")
+            .append(Component.object(builder -> builder
+                .contents(ObjectContents.sprite(Key.key("item/diamond")))
+                .fallback(Component.text("[Diamond]"))));
+        Assertions.assertEquals("§rClick [Diamond]", MessageTranslator.convertMessage(withFallback, "en_us"));
     }
 }

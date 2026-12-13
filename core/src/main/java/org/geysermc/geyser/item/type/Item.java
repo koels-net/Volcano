@@ -68,6 +68,7 @@ import org.jetbrains.annotations.UnmodifiableView;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -385,12 +386,39 @@ public class Item {
             return javaOnlyLines;
         }
 
+        if (!shown && !CLIENT_PREDICTED_ENCHANTMENTS.contains(bedrockEnchantment)) {
+            // Java hides it (e.g. an enchanted GUI button). Bedrock lists every enchantment it is sent and can't hide
+            // them, so only keep the glint. Enchantments the client needs for prediction are still sent.
+            builder.addEnchantmentGlint();
+            return javaOnlyLines;
+        }
+
         bedrockEnchantments.add(NbtMap.builder()
                 .putShort("id", (short) bedrockEnchantment.ordinal())
                 .putShort("lvl", (short) level)
                 .build());
         return javaOnlyLines;
     }
+
+    /**
+     * Enchantments that change what the Bedrock client predicts on its own (mining speed, movement, bow/crossbow/trident
+     * use, armor removal). These are always sent, even when Java hides them from the tooltip, so hiding them can't cause
+     * desyncs. Every other enchantment only affects the server, so it is left out when hidden.
+     */
+    private static final EnumSet<BedrockEnchantment> CLIENT_PREDICTED_ENCHANTMENTS = EnumSet.of(
+        BedrockEnchantment.EFFICIENCY,
+        BedrockEnchantment.AQUA_AFFINITY,
+        BedrockEnchantment.RESPIRATION,
+        BedrockEnchantment.DEPTH_STRIDER,
+        BedrockEnchantment.FROST_WALKER,
+        BedrockEnchantment.SOUL_SPEED,
+        BedrockEnchantment.SWIFT_SNEAK,
+        BedrockEnchantment.INFINITY,
+        BedrockEnchantment.QUICK_CHARGE,
+        BedrockEnchantment.RIPTIDE,
+        BedrockEnchantment.LUNGE,
+        BedrockEnchantment.BINDING_CURSE
+    );
 
     /**
      * " " and the level, as appended to an enchantment's name, for the levels vanilla enchantments use

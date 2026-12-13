@@ -88,7 +88,7 @@ public class DoubleChestInventoryTranslator extends ChestInventoryTranslator<Con
         }
 
         // Check if we'd be using the same virtual inventory position.
-        Vector3i position = InventoryUtils.findAvailableWorldSpace(session);
+        Vector3i position = InventoryUtils.findAvailableWorldSpace(session, true, true);
         if (Objects.equals(position, previous.getHolderPosition())) {
             return true;
         } else {
@@ -104,7 +104,7 @@ public class DoubleChestInventoryTranslator extends ChestInventoryTranslator<Con
             return true;
         }
 
-        Vector3i position = InventoryUtils.findAvailableWorldSpace(session);
+        Vector3i position = InventoryUtils.findAvailableWorldSpace(session, true, true);
         if (position == null) {
             return false;
         }

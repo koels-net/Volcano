@@ -86,7 +86,7 @@ tasks.withType<com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar> {
         attributes["paperweight-mappings-namespace"] = "mojang"
     }
 
-    archiveBaseName.set("Geyser-Spigot")
+    archiveBaseName.set("Volcano-Spigot")
 
     dependencies {
         exclude(dependency("com.google.*:.*"))

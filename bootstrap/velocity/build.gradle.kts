@@ -31,7 +31,7 @@ tasks.withType<Jar> {
 }
 
 tasks.withType<com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar> {
-    archiveBaseName.set("Geyser-Velocity")
+    archiveBaseName.set("Volcano-Velocity")
 
     dependencies {
         exclude(dependency("com.google.*:.*"))

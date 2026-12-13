@@ -29,6 +29,9 @@ import it.unimi.dsi.fastutil.ints.IntList;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextDecoration;
+import org.cloudburstmc.nbt.NbtMap;
+import org.cloudburstmc.nbt.NbtType;
+import org.geysermc.geyser.inventory.item.BedrockEnchantment;
 import org.geysermc.geyser.inventory.item.Potion;
 import org.geysermc.geyser.item.TooltipOptions;
 import org.geysermc.geyser.item.enchantment.Enchantment;
@@ -65,6 +68,7 @@ import java.util.function.Consumer;
 
 import static org.geysermc.geyser.scoreboard.network.util.GeyserMockContext.mockContext;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -517,6 +521,46 @@ class ItemNameStyleTest {
         DataComponents components = with(DataComponentTypes.ENCHANTMENTS, new ItemEnchantments(Map.of(ENCHANTMENT_ID, 2)));
         components.put(DataComponentTypes.TOOLTIP_DISPLAY, new TooltipDisplay(false, List.of(DataComponentTypes.ENCHANTMENTS)));
         assertEquals(List.of(), lore(components, new JavaOnlyEnchantment(Component.text("Breach"), 4, false)::register));
+    }
+
+    // --- Bedrock lists every enchantment it is sent, so hidden ones are only sent when the client needs them ---
+
+    @Test
+    void hiddenBedrockEnchantmentKeepsOnlyGlint() {
+        // e.g. an enchanted GUI button: https://github.com/GeyserMC/Geyser/issues/5319
+        assertEquals(List.of(), bedrockEnchantments(BedrockEnchantment.UNBREAKING, true));
+    }
+
+    @Test
+    void shownBedrockEnchantmentIsSent() {
+        assertEquals(List.of((short) BedrockEnchantment.UNBREAKING.ordinal()), bedrockEnchantments(BedrockEnchantment.UNBREAKING, false));
+    }
+
+    @Test
+    void hiddenClientPredictedEnchantmentIsStillSent() {
+        // The client predicts mining speed with it
+        assertEquals(List.of((short) BedrockEnchantment.EFFICIENCY.ordinal()), bedrockEnchantments(BedrockEnchantment.EFFICIENCY, true));
+    }
+
+    /**
+     * @return the ids in the Bedrock "ench" list, which is present (and so gives the glint) even when empty
+     */
+    private List<Short> bedrockEnchantments(BedrockEnchantment bedrockEnchantment, boolean hidden) {
+        DataComponents components = with(DataComponentTypes.ENCHANTMENTS, new ItemEnchantments(Map.of(ENCHANTMENT_ID, 1)));
+        if (hidden) {
+            components.put(DataComponentTypes.TOOLTIP_DISPLAY, new TooltipDisplay(false, List.of(DataComponentTypes.ENCHANTMENTS)));
+        }
+        BedrockItemBuilder builder = new BedrockItemBuilder();
+        run(() -> {
+            Enchantment enchantment = new Enchantment(Set.of(), mock(GeyserHolderSet.class), 5, Component.text("Test"), 1,
+                mock(GeyserHolderSet.class), bedrockEnchantment);
+            when(session.javaRegistries().registry(JavaRegistries.ENCHANTMENT).get(ENCHANTMENT_ID)).thenReturn(Optional.of(enchantment));
+            new Item("test", Item.builder().components(new DataComponents(new HashMap<>())))
+                .translateComponentsToBedrock(session, components, TooltipOptions.fromComponents(components), builder);
+        });
+        List<NbtMap> ench = builder.build().getList("ench", NbtType.COMPOUND, null);
+        assertNotNull(ench, "the glint must stay");
+        return ench.stream().map(nbt -> nbt.getShort("id")).toList();
     }
 
     @Test

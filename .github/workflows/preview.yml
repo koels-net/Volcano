@@ -25,12 +25,12 @@ jobs:
       build: ${{ github.run_number }}
       version: pr.${{ github.event.pull_request.number }}
       files: |
-        bungeecord:Geyser-BungeeCord.jar
-        fabric:Geyser-Fabric.jar
-        neoforge:Geyser-NeoForge.jar
-        spigot:Geyser-Spigot.jar
-        standalone:Geyser-Standalone.jar
-        velocity:Geyser-Velocity.jar
-        viaproxy:Geyser-ViaProxy.jar
+        bungeecord:Volcano-BungeeCord.jar
+        fabric:Volcano-Fabric.jar
+        neoforge:Volcano-NeoForge.jar
+        spigot:Volcano-Spigot.jar
+        standalone:Volcano-Standalone.jar
+        velocity:Volcano-Velocity.jar
+        viaproxy:Volcano-ViaProxy.jar
       project: geyserpreview
       runId: ${{ github.run_id }}

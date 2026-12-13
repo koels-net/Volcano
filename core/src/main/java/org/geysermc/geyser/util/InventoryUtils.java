@@ -49,6 +49,7 @@ import org.geysermc.geyser.level.block.type.BlockState;
 import org.geysermc.geyser.registry.Registries;
 import org.geysermc.geyser.registry.type.ItemMappings;
 import org.geysermc.geyser.session.GeyserSession;
+import org.geysermc.geyser.translator.collision.SolidCollision;
 import org.geysermc.geyser.text.ChatColor;
 import org.geysermc.geyser.text.GeyserLocale;
 import org.geysermc.geyser.translator.protocol.java.inventory.JavaMerchantOffersTranslator;
@@ -76,6 +77,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.TimeUnit;
 import java.util.function.IntFunction;
 
 public class InventoryUtils {
@@ -93,6 +95,12 @@ public class InventoryUtils {
      * will then call {@link #openPendingInventory(GeyserSession)}, which would finish opening the inventory.
      */
     public static final long MAGIC_VIRTUAL_INVENTORY_HACK = -9876543210L;
+
+    /**
+     * How long after the client closes a container a new one can be opened without the client rejecting it.
+     * Measured on Bedrock for Windows: opening 300ms after the close worked in 10/10 tries, opening right away failed in 6/10.
+     */
+    private static final long CONTAINER_CLOSE_ANIMATION_MILLIS = 300;
 
     /**
      * The main entrypoint to open an inventory. It will mark inventories as pending when the client isn't ready to
@@ -137,13 +145,23 @@ public class InventoryUtils {
 
             GeyserImpl.getInstance().getLogger().debug(session, "Attempting to open currently delayed inventory with matching bedrock id! " + holder.bedrockId());
             openAndUpdateInventory(holder);
+            openPendingMerchant(session, holder);
             return;
         }
 
         GeyserImpl.getInstance().getLogger().debug(session, "Opening current pending inventory! " + debugInventory(holder));
         displayInventory(holder);
-        if (holder.inventory() instanceof MerchantContainer merchantContainer && merchantContainer.getPendingOffersPacket() != null) {
+        openPendingMerchant(session, holder);
+    }
+
+    /**
+     * Merchant offers that arrived while the merchant inventory was pending are only shown once it opens.
+     */
+    private static void openPendingMerchant(GeyserSession session, InventoryHolder<?> holder) {
+        if (!holder.pending() && holder.inventory() instanceof MerchantContainer merchantContainer
+            && merchantContainer.getPendingOffersPacket() != null) {
             JavaMerchantOffersTranslator.openMerchant(session, merchantContainer.getPendingOffersPacket(), merchantContainer);
+            merchantContainer.setPendingOffersPacket(null);
         }
     }
 
@@ -153,8 +171,30 @@ public class InventoryUtils {
      */
     public static void displayInventory(InventoryHolder<?> holder) {
         if (holder.prepareInventory()) {
-            holder.session().setPendingOrCurrentBedrockInventoryId(holder.bedrockId());
-            if (holder.requiresOpeningDelay()) {
+            GeyserSession session = holder.session();
+            session.setPendingOrCurrentBedrockInventoryId(holder.bedrockId());
+
+            long closeAnimationLeft = CONTAINER_CLOSE_ANIMATION_MILLIS - (System.currentTimeMillis() - session.getLastContainerCloseTime());
+            if (closeAnimationLeft > 0) {
+                // A menu switching pages: Java closes one container and opens the next one straight away. If we open it
+                // while the client is still animating the previous one closed, the client silently closes the new one,
+                // which reads like the player closed it (https://github.com/GeyserMC/Geyser/issues/6858).
+                holder.pending(true);
+                boolean virtual = holder.requiresOpeningDelay();
+                int bedrockId = holder.bedrockId();
+                session.scheduleInEventLoop(() -> {
+                    if (session.getPendingOrCurrentBedrockInventoryId() != bedrockId) {
+                        // Closed or replaced in the meantime; that is handled elsewhere
+                        return;
+                    }
+                    if (virtual) {
+                        scheduleInventoryOpen(session);
+                    } else {
+                        openPendingInventory(session);
+                    }
+                }, closeAnimationLeft, TimeUnit.MILLISECONDS);
+                GeyserImpl.getInstance().getLogger().debug(session, "Delaying inventory open by %sms for the close animation (%s)", closeAnimationLeft, debugInventory(holder));
+            } else if (holder.requiresOpeningDelay()) {
                 holder.pending(true);
                 scheduleInventoryOpen(holder.session());
                 GeyserImpl.getInstance().getLogger().debug(holder.session(), "Queuing virtual inventory (%s)", debugInventory(holder));
@@ -233,21 +273,56 @@ public class InventoryUtils {
      */
     @Nullable
     public static Vector3i findAvailableWorldSpace(GeyserSession session) {
+        return findAvailableWorldSpace(session, false, false);
+    }
+
+    /**
+     * @param chest whether the fake block is a chest. The Bedrock client won't open a chest with a solid block on top of
+     *              it (https://github.com/GeyserMC/Geyser/issues/6134), so a spot with room above is preferred; if there
+     *              is none, the spot is picked as for other blocks.
+     * @param doubleChest whether the chest gets its pair at {@code +x}, which needs the same room
+     */
+    @Nullable
+    public static Vector3i findAvailableWorldSpace(GeyserSession session, boolean chest, boolean doubleChest) {
         // Check if a fake block can be placed, either above the player or beneath.
         BedrockDimension dimension = session.getBedrockDimension();
         int minY = dimension.minY(), maxY = minY + dimension.height();
         Vector3i flatPlayerPosition = session.getPlayerEntity().bedrockPosition().toInt();
-        Vector3i position = flatPlayerPosition.add(Vector3i.UP);
-        if (position.getY() < minY) {
+        Vector3i above = flatPlayerPosition.add(Vector3i.UP);
+        if (above.getY() < minY) {
             return null;
         }
-        if (position.getY() >= maxY || !canUseWorldSpace(session, position)) {
-            position = flatPlayerPosition.down(3);
-            if (position.getY() >= maxY || !canUseWorldSpace(session, position)) {
-                return null;
+        Vector3i below = flatPlayerPosition.down(3);
+        boolean aboveUsable = above.getY() < maxY && canUseWorldSpace(session, above);
+        boolean belowUsable = below.getY() < maxY && canUseWorldSpace(session, below);
+
+        if (chest) {
+            if (aboveUsable && canChestOpen(session, above, doubleChest, maxY)) {
+                return above;
+            }
+            if (belowUsable && canChestOpen(session, below, doubleChest, maxY)) {
+                return below;
             }
         }
-        return position;
+        if (aboveUsable) {
+            return above;
+        }
+        return belowUsable ? below : null;
+    }
+
+    private static boolean canChestOpen(GeyserSession session, Vector3i position, boolean doubleChest, int maxY) {
+        if (doubleChest && !canUseWorldSpace(session, position.add(Vector3i.UNIT_X))) {
+            return false; // Prefer not covering a block entity with the pair
+        }
+        Vector3i lid = position.add(Vector3i.UP);
+        if (lid.getY() >= maxY) {
+            return true; // Nothing above the build limit
+        }
+        return !isSolid(session, lid) && (!doubleChest || !isSolid(session, lid.add(Vector3i.UNIT_X)));
+    }
+
+    private static boolean isSolid(GeyserSession session, Vector3i position) {
+        return BlockUtils.getCollision(session.getGeyser().getWorldManager().getBlockAt(session, position)) instanceof SolidCollision;
     }
 
     @SuppressWarnings("BooleanMethodIsAlwaysInverted")

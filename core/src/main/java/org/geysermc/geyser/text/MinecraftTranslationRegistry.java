@@ -25,6 +25,8 @@
 
 package org.geysermc.geyser.text;
 
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.ObjectComponent;
 import net.kyori.adventure.text.renderer.TranslatableComponentRenderer;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -42,6 +44,17 @@ public class MinecraftTranslationRegistry extends TranslatableComponentRenderer<
     private final Pattern stringReplacement = Pattern.compile("%s");
     private final Pattern positionalStringReplacement = Pattern.compile("%([0-9]+)\\$s");
     private final Pattern escapeBraces = Pattern.compile("\\{+['{]+\\{+|\\{+");
+
+    @Override
+    protected @NonNull Component renderObject(@NonNull ObjectComponent component, @NonNull String locale) {
+        Component rendered = super.renderObject(component, locale);
+        // Adventure's renderer drops the fallback, which is all Bedrock can show of an object component
+        Component fallback = component.fallback();
+        if (fallback != null && rendered instanceof ObjectComponent object) {
+            return object.fallback(this.render(fallback, locale));
+        }
+        return rendered;
+    }
 
     // Exists to maintain compatibility with Velocity's older Adventure version
     @Override

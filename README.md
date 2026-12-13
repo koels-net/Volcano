@@ -1,12 +1,29 @@
-<img src="https://geysermc.org/img/geyser-1760-860.png" alt="Geyser" width="600"/>
+# Volcano
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Discord](https://img.shields.io/discord/613163671870242838.svg?color=%237289da&label=discord)](https://discord.gg/geysermc)
-[![Crowdin](https://badges.crowdin.net/e/51361b7f8a01644a238d0fe8f3bddc62/localized.svg)](https://translate.geysermc.org/)
 
-Geyser is a bridge between Minecraft: Bedrock Edition and Minecraft: Java Edition, closing the gap from those wanting to play true cross-platform.
+Volcano is a fork of [Geyser](https://github.com/GeyserMC/Geyser) by GeyserMC, a bridge that lets Minecraft: Bedrock Edition players join Minecraft: Java Edition servers. It focuses on the problems Bedrock players notice most on Java servers:
 
-Geyser is an [Open Collaboration](https://opencollaboration.dev/) project.
+- **Connection stability:** players whose connection stalls (mobile data, Wi-Fi roaming) or who hit a server lag spike are no longer blocked by the RakNet rate limiter and timed out. Outgoing packets are sent as soon as they're ready instead of on a 10ms tick.
+- **NetherNet:** connections that freeze (the player stops receiving anything but stays connected) are closed after 30 seconds so the player can rejoin. Clients that sign their own identity token can join instead of getting a 401. Geyser now warns when a console on 26.70 or newer tries to join over plain HTTP, which those consoles no longer support.
+- **LAN discovery (optional):** the server can appear under Friends > LAN Games for 26.60+ clients. Turn it on with `bedrock.signaling.lan-discovery.enabled` (off by default; only use it on trusted networks).
+- **Server menus:** plugin menus (shops, kits, skyblock) no longer close when switching pages, and fake chests aren't placed under solid blocks where Bedrock won't open them.
+- **Item translation:** enchantments and can-break/can-place-on lines hidden on Java stay hidden on Bedrock, and sprite/player-head text objects show their fallback text instead of raw ids.
+
+Volcano is a drop-in replacement: it keeps Geyser's plugin ids, data folders, `/geyser` command, config format and API, so Floodgate, Geyser extensions and existing configs keep working. Please don't report Volcano bugs to GeyserMC; open an issue at https://github.com/koels-net/Volcano/issues instead.
+
+Tuning (JVM system properties):
+
+| Property | Default | What it does |
+|---|---|---|
+| `Geyser.RakAutoFlush` | `false` | `true` restores Geyser's behaviour of sending on RakNet's 10ms tick. |
+| `Geyser.RakSessionTimeout` | `10000` | Milliseconds without traffic before a Bedrock player is disconnected. Raise for players on unreliable connections. |
+| `Geyser.RakPacketLimit` | `120` | Datagrams per address per 10ms before excess is dropped (connected players) or the address is blocked for 10s (everyone else). |
+| `Geyser.NetherNetStallSeconds` | `30` | Seconds a NetherNet connection may go without delivering data before it's closed. `0` turns this off. |
+
+Volcano's changes were made with help from Claude, Anthropic's AI coding assistant.
+
+The rest of this README is Geyser's.
 
 ## What is Geyser?
 Geyser is a proxy, bridging the gap between Minecraft: Bedrock Edition and Minecraft: Java Edition servers.

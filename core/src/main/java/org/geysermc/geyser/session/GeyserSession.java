@@ -540,6 +540,13 @@ public class GeyserSession implements GeyserConnection, GeyserCommandSource, Jav
     private Vector3f lastInteractionPlayerPosition = Vector3f.ZERO;
 
     /**
+     * When the client last closed a container (or confirmed that it closed one), in milliseconds.
+     * The client throws away a container that is opened while it is still animating the previous one closed.
+     */
+    @Setter
+    private long lastContainerCloseTime;
+
+    /**
      * The entity that the client is currently looking at.
      */
     @Setter
@@ -1557,8 +1564,13 @@ public class GeyserSession implements GeyserConnection, GeyserCommandSource, Jav
 
     public void setGameMode(GameMode newGamemode) {
         boolean currentlySpectator = this.gameMode == GameMode.SPECTATOR;
+        boolean wasAdventure = this.gameMode == GameMode.ADVENTURE;
         this.gameMode = newGamemode;
         this.cameraData.handleGameModeChange(currentlySpectator, newGamemode);
+        if (sentSpawnPacket && wasAdventure != (newGamemode == GameMode.ADVENTURE)) {
+            // Hidden can_break/can_place_on lists are only sent in adventure mode, see ItemTranslator
+            getPlayerInventoryHolder().updateInventory();
+        }
     }
 
     public void setClientData(BedrockClientData data) {

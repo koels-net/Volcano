@@ -27,6 +27,7 @@ package org.geysermc.geyser.network.bedrock;
 
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelInboundHandlerAdapter;
+import io.netty.handler.codec.EncoderException;
 import lombok.Setter;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.geysermc.geyser.GeyserImpl;
@@ -46,9 +47,25 @@ public class InvalidPacketHandler extends ChannelInboundHandlerAdapter {
     @Setter
     private @Nullable GeyserSession session;
     private boolean handled;
+    private boolean reportedEmptyEncode;
 
     @Override
     public void exceptionCaught(ChannelHandlerContext ctx, Throwable cause) throws Exception {
+        if (isEmptyEncode(cause)) {
+            // An outbound packet was lost, but the connection is intact. Netty throws here when an encoder outputs
+            // nothing, which kicked about one in seven NetherNet players on some servers (GeyserMC/Geyser#6893).
+            // Losing one packet beats losing the player, so only report it, with the stack trace the first time per connection
+            GeyserLogger logger = GeyserImpl.getInstance().getLogger();
+            String name = session == null ? "a connection" : session.bedrockUsername();
+            if (!reportedEmptyEncode) {
+                reportedEmptyEncode = true;
+                logger.error("Dropped an outbound packet for " + name + " that encoded to nothing; they stay connected", cause);
+            } else {
+                logger.debug("Dropped another outbound packet for " + name + " that encoded to nothing");
+            }
+            return;
+        }
+
         // The rest of a batch can still fail after the close, and one report per connection is enough
         if (handled) {
             return;
@@ -90,5 +107,13 @@ public class InvalidPacketHandler extends ChannelInboundHandlerAdapter {
         logger.error("Illegal packet from " + session.bedrockUsername(), cause);
         session.disconnect("Invalid packet received!");
         session.forciblyCloseUpstream();
+    }
+
+    /**
+     * Whether Netty threw because an outbound encoder produced no message, which leaves the channel usable.
+     */
+    static boolean isEmptyEncode(Throwable cause) {
+        return cause instanceof EncoderException && cause.getCause() == null && cause.getMessage() != null
+            && cause.getMessage().endsWith("must produce at least one message.");
     }
 }

@@ -27,7 +27,6 @@ package org.geysermc.geyser.util;
 
 import com.google.common.base.Charsets;
 import net.kyori.adventure.key.Key;
-import org.geysermc.geyser.GeyserImpl;
 import org.geysermc.geyser.session.GeyserSession;
 import org.geysermc.mcprotocollib.protocol.packet.common.serverbound.ServerboundCustomPayloadPacket;
 
@@ -37,7 +36,8 @@ public class PluginMessageUtils {
     private static final byte[] GEYSER_BRAND_DATA;
 
     static {
-        byte[] data = GeyserImpl.NAME.getBytes(Charsets.UTF_8);
+        // Anticheats and plugins recognise Bedrock players by this brand, so it stays "Geyser" in the Volcano fork
+        byte[] data = "Geyser".getBytes(Charsets.UTF_8);
         GEYSER_BRAND_DATA =
                 ByteBuffer.allocate(data.length + getVarIntLength(data.length))
                         .put(writeVarInt(data.length))

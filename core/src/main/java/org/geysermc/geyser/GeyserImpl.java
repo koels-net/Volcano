@@ -140,7 +140,15 @@ import java.util.regex.Pattern;
 public class GeyserImpl implements GeyserApi, EventRegistrar {
     public static final Gson GSON = JsonUtils.createGson();
 
-    public static final String NAME = "Geyser";
+    /**
+     * The name shown to players and server owners. Plugin ids, data folders, the {@code /geyser} command, the API and the
+     * client brand sent to the Java server keep Geyser's names, so Floodgate, extensions and existing configs keep working.
+     */
+    public static final String NAME = "Volcano";
+    /**
+     * Where Volcano bugs are reported.
+     */
+    public static final String ISSUES_URL = "https://github.com/koels-net/Volcano/issues";
     public static final String GIT_VERSION = BuildData.GIT_VERSION;
     public static final String VERSION = BuildData.VERSION;
 
@@ -242,7 +250,7 @@ public class GeyserImpl implements GeyserApi, EventRegistrar {
         logger.info(GeyserLocale.getLocaleStringLog("geyser.core.load", NAME, VERSION));
         logger.info("");
         if (IS_DEV) {
-            logger.info(GeyserLocale.getLocaleStringLog("geyser.core.dev_build", "https://discord.gg/geysermc"));
+            logger.info(GeyserLocale.getLocaleStringLog("volcano.core.dev_build", ISSUES_URL));
             logger.info("");
         }
         logger.info("******************************************");

@@ -73,6 +73,9 @@ public class NetherNetChannelInitialiser extends GeyserServerInitializer {
         // Extensions refuse peers by address before a session exists, as on RakNet. A NetherNet channel only knows
         // where its peer is once active, so the gate goes first in the pipeline and waits for that
         channel.pipeline().addLast(CONNECTION_GATE, new ConnectionGate());
+        // usrsctp keeps an association alive as long as the client sends anything, even when nothing the server
+        // sends is acknowledged; close such a connection instead of leaving the player frozen
+        channel.pipeline().addLast(NetherNetStallDetector.NAME, new NetherNetStallDetector(geyser.getLogger()));
 
         // Set by the overridden BedrockServerInitializer method; without it clientbound packets would be decoded too
         channel.attr(PacketDirection.ATTRIBUTE).set(PacketDirection.CLIENT_BOUND);

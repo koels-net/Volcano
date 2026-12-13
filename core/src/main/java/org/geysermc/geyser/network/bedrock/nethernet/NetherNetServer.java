@@ -32,7 +32,10 @@ import io.netty.util.NetUtil;
 import io.netty.util.concurrent.DefaultThreadFactory;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.cloudburstmc.netty.channel.nethernet.NetherNetChannelFactory;
+import org.cloudburstmc.netty.channel.nethernet.NetherNetConstants;
 import org.cloudburstmc.netty.channel.nethernet.config.NetherChannelOption;
+import org.cloudburstmc.netty.channel.nethernet.signaling.NetherNetDiscoverySignaling;
+import org.cloudburstmc.netty.channel.nethernet.signaling.ClientInfo;
 import org.cloudburstmc.netty.channel.nethernet.signaling.NetherNetHTTPServerSignaling;
 import org.cloudburstmc.netty.channel.nethernet.signaling.PongData;
 import org.cloudburstmc.netty.signaling.ProviderClient;
@@ -49,6 +52,7 @@ import org.cloudburstmc.netty.util.nethernet.SecretValue;
 import org.cloudburstmc.netty.util.nethernet.TokenTrust;
 import org.cloudburstmc.netty.util.nethernet.TrustedProxies;
 import org.cloudburstmc.protocol.bedrock.BedrockPong;
+import org.cloudburstmc.protocol.bedrock.codec.v2259.Bedrock_v2259;
 import org.geysermc.geyser.GeyserImpl;
 import org.geysermc.geyser.GeyserLogger;
 import org.geysermc.geyser.api.event.EventRegistrar;
@@ -81,12 +85,14 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Random;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -95,6 +101,9 @@ import java.util.stream.Stream;
  * The NetherNet (WebRTC) transport, used instead of RakNet: inbuilt HTTP signaling, NXS provider registration, or both,
  * all on the Bedrock address, and on the Bedrock port unless "webrtc-port" or -DgeyserSignalingPort move them.
  * Its state (signing identity, provider registration and DTLS identity) lives in the "nethernet" folder next to the config.
+ * <p>
+ * LAN discovery answers the broadcasts Bedrock 26.60+ sends to UDP {@value NetherNetConstants#DISCOVERY_PORT}, which is how
+ * clients discover servers on the same network. The signaling.lan-discovery configuration opts in; it is disabled by default.
  */
 public final class NetherNetServer implements EventRegistrar {
     private static final long GUID = new Random().nextLong();
@@ -121,6 +130,12 @@ public final class NetherNetServer implements EventRegistrar {
      */
     private static final long SHUTDOWN_WAIT_SECONDS = 20;
     /**
+     * The "platform" a console sends with GET /v1/join: PlayStation, Switch and Xbox build platforms, and -1, which
+     * PS5 has been seen sending. Since Bedrock 26.70 these do not join over plain HTTP signaling.
+     */
+    private static final Set<Integer> CONSOLE_PLATFORMS = Set.of(-1, 11, 12, 13);
+    private static final long PLAINTEXT_CONSOLE_WARNING_INTERVAL_MILLIS = TimeUnit.MINUTES.toMillis(10);
+    /**
      * Whether "nethernet-debug" raised NetherNet's own logs, so a reload with it off lowers them again.
      */
     private static boolean debugLogging;
@@ -137,6 +152,7 @@ public final class NetherNetServer implements EventRegistrar {
     private final int signalingPort;
     private final Path dataFolder;
     private final BedrockPingHandler pingResponder;
+    private final AtomicLong lastPlaintextConsoleWarning = new AtomicLong();
 
     private final Object providerLifecycle = new Object();
     private volatile boolean stopping;
@@ -163,6 +179,16 @@ public final class NetherNetServer implements EventRegistrar {
     private EventLoopGroup inbuiltEventLoopGroup;
     private volatile Channel inbuiltChannel;
     private NetherNetChannelInitialiser inbuiltInitialiser;
+    /** Answers LAN discovery broadcasts and signals LAN joins; null while LAN discovery is not running. */
+    private volatile @Nullable NetherNetDiscoverySignaling lanDiscovery;
+    private final String lanNonce = String.format("%016x", new java.security.SecureRandom().nextLong());
+
+    public boolean isLanNonce(@Nullable String value) {
+        return lanNonce.equals(value);
+    }
+    private EventLoopGroup lanEventLoopGroup;
+    private volatile Channel lanChannel;
+    private NetherNetChannelInitialiser lanInitialiser;
 
     public NetherNetServer(GeyserImpl geyser) {
         this.geyser = geyser;
@@ -241,6 +267,7 @@ public final class NetherNetServer implements EventRegistrar {
         warnIfBuiltinSettingsUnused(inbuilt);
         if (inbuilt) startInbuilt(advertised);
         if (provider) startProvider(advertised);
+        if (geyser.config().bedrock().signaling().lanDiscovery().enabled()) startLanDiscovery();
     }
 
     /** Settings only built-in signaling uses, the proxy address one also needing a proxy in one of its lists. */
@@ -323,23 +350,16 @@ public final class NetherNetServer implements EventRegistrar {
                     // The same HAProxy proxies RakNet takes, applied to the TCP listener
                     .setProxyProtocolProxies(TrustedProxies.parse(geyser.config().advanced().bedrock().haproxyProtocolWhitelistedIps()))
                     // Behind a proxy the peer is the proxy, signing its own assertion. The same
-                    // setting already accepts the login chain it forwards
+                    // setting already accepts the login chain it forwards.
+                    // Clients may sign the assertion themselves (ES384, x5u) instead of sending one from the
+                    // authorization service. That is safe to admit: the login is still validated, and bound to
+                    // the key that opened the transport, in LoginEncryptionUtils
                     .setTokenTrust(geyser.config().advanced().bedrock().validateBedrockLogin()
-                            ? TokenTrust.MINECRAFT_AUTH : TokenTrust.ANY)
+                            ? LoginBoundTokenTrust.INSTANCE : TokenTrust.ANY)
                     .setMotdProvider((host, remoteAddress, client) -> {
+                        warnIfConsoleOverPlaintext(remoteAddress, client);
                         // host is the HTTP Host header the client sent, which may be absent
-                        BedrockPong pong = pingResponder.onQuery(GUID, remoteAddress, host);
-
-                        return new PongData.Builder()
-                                .setServerName(pong.motd())
-                                .setLevelName(pong.subMotd())
-                                .setProtocol(pong.protocolVersion())
-                                .setVersion(pong.version())
-                                .setPlayerCount(pong.playerCount())
-                                .setMaxPlayerCount(pong.maximumPlayerCount())
-                                // As BDS sets it from online-mode, telling clients signed in to no Xbox account whether they may join
-                                .setSelfSignedAuth(!geyser.config().advanced().bedrock().validateBedrockLogin())
-                                .build();
+                        return pongData(pingResponder.onQuery(GUID, remoteAddress, host));
                     });
 
             GeyserConfig.SignalingConfig.BuiltinConfig.HttpsConfig https = builtin.https();
@@ -386,6 +406,114 @@ public final class NetherNetServer implements EventRegistrar {
             // Throwable: the WebRTC natives are not available on every platform
             closeInbuiltResources();
             logger().error("Built-in signaling could not start", e);
+        }
+    }
+
+    /** What signaling answers and discovery responses say about this server, as a RakNet pong does. */
+    /**
+     * Since Bedrock 26.70, consoles fetch GET /v1/join over plain HTTP but never send their offer: they stay on the
+     * loading screen and nothing else reaches this server. With no certificate every request here is plain HTTP, so
+     * a console asking is a player who cannot join, and the operator would otherwise see nothing in the log.
+     */
+    private void warnIfConsoleOverPlaintext(InetSocketAddress remoteAddress, @Nullable ClientInfo client) {
+        if (client == null || !config.builtin().https().certificate().isBlank()
+                || client.protocol() < Bedrock_v2259.CODEC.getProtocolVersion()
+                || !CONSOLE_PLATFORMS.contains(client.platform())) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        long last = lastPlaintextConsoleWarning.get();
+        if (now - last < PLAINTEXT_CONSOLE_WARNING_INTERVAL_MILLIS || !lastPlaintextConsoleWarning.compareAndSet(last, now)) {
+            return;
+        }
+        logger().warning("A console player on Bedrock " + client.version() + " (" + remoteAddress.getAddress().getHostAddress()
+            + ") asked for this server's status over plain HTTP. Consoles on Bedrock 26.70 and newer do not join over plain HTTP "
+            + "signaling and will stay on the loading screen. Set a certificate under \"https\" in \"bedrock.signaling.builtin\" "
+            + "for a domain name pointing here, and have players join with that name: https://geysermc.org/wiki/geyser/nethernet-https");
+    }
+
+    private PongData pongData(BedrockPong pong) {
+        return pongData(pong, null);
+    }
+
+    private PongData pongData(BedrockPong pong, @Nullable String nonce) {
+        return new PongData.Builder()
+                .setNonce(nonce)
+                .setServerName(pong.motd())
+                .setLevelName(pong.subMotd())
+                .setProtocol(pong.protocolVersion())
+                .setVersion(pong.version())
+                .setPlayerCount(pong.playerCount())
+                .setMaxPlayerCount(pong.maximumPlayerCount())
+                // As BDS sets it from online-mode, telling clients signed in to no Xbox account whether they may join
+                .setSelfSignedAuth(!geyser.config().advanced().bedrock().validateBedrockLogin())
+                .build();
+    }
+
+    /** The fixed LAN ICE port must not collide with built-in signaling or discovery. */
+    static int lanIcePort(int port, int webrtcPort) {
+        if (port < 1 || port > 65535 || port == webrtcPort || port == NetherNetConstants.DISCOVERY_PORT) {
+            throw new IllegalArgumentException("LAN discovery requires a separate ice-port within 1..65535");
+        }
+        return port;
+    }
+
+    /**
+     * Advertises this server to LAN discovery on this network: binds UDP {@value NetherNetConstants#DISCOVERY_PORT}
+     * on the configured discovery bind address, answers the discovery broadcasts Bedrock clients send there, and signals their joins over
+     * the same socket. The LAN-only answer omits its SDP identity for Xbox compatibility. Signed login data and
+     * the advertised nonce remain required when no transport identity binding exists. ICE goes on the configured separate ICE port, as "webrtc-port" belongs to built-in signaling.
+     */
+    private void startLanDiscovery() {
+        GeyserConfig.BedrockConfig listener = geyser.config().bedrock();
+        OperatorIdentity identity;
+        try {
+            // The same identity file built-in signaling keeps, so a player who trusted this server once is not asked again
+            identity = OperatorIdentity.fromPemOrCreate(dataFolder.resolve("identity.pem").toFile(),
+                    GeyserImpl.NAME + "-" + geyser.config().gameplay().serverName());
+        } catch (Exception e) {
+            logger().error("LAN discovery will not start! Could not load or create this server's identity file, "
+                    + dataFolder.resolve("identity.pem") + ".", e);
+            return;
+        }
+
+        InetSocketAddress discoveryAddress = new InetSocketAddress(listener.signaling().lanDiscovery().address(), NetherNetConstants.DISCOVERY_PORT);
+        try {
+            int icePort = lanIcePort(listener.signaling().lanDiscovery().icePort(), webrtcPort);
+            if (listener.transport().raknet() && icePort == listener.raknetPort()) {
+                throw new IllegalArgumentException("LAN discovery's ice-port must differ from the RakNet port with the \"both\" transport");
+            }
+            LanBindRetry.bind(() -> {
+                NetherNetDiscoverySignaling discovery = new NetherNetDiscoverySignaling(GUID, discoveryAddress);
+                discovery.setServerIdentity(identity);
+                discovery.setTokenTrust(geyser.config().advanced().bedrock().validateBedrockLogin()
+                        ? TokenTrust.MINECRAFT_AUTH : TokenTrust.ANY);
+                // Nothing was typed to reach this server, so there is no host name to pass on
+                discovery.setMotdProvider((host, remoteAddress, client) -> pongData(pingResponder.onQuery(GUID, remoteAddress, null), lanNonce));
+                this.lanDiscovery = discovery;
+
+                this.lanEventLoopGroup = TransportHelper.TRANSPORT_TYPE.eventLoopGroupFactory()
+                    .apply(0, new DefaultThreadFactory("NetherNet LAN Discovery", true));
+                this.lanInitialiser = new NetherNetChannelInitialiser(geyser);
+
+                ServerBootstrap b = new ServerBootstrap();
+                b.group(lanEventLoopGroup)
+                        .channelFactory(NetherNetChannelFactory.server(new UnsignedAnswerSignaling(discovery)))
+                        .childHandler(lanInitialiser);
+                b.option(NetherChannelOption.NETHER_SERVER_ICE_ADDRESS, new InetSocketAddress(listener.address(), icePort));
+
+                this.lanChannel = b.bind(discoveryAddress).sync().channel();
+                return lanChannel;
+            }, this::closeLanResources);
+
+            logger().info("LAN discovery started on UDP port " + NetherNetConstants.DISCOVERY_PORT
+                + ": advertising to Bedrock LAN discovery"
+                + ", and join it on UDP port " + icePort);
+        } catch (Throwable e) {
+            // Throwable: the WebRTC natives are not available on every platform
+            closeLanResources();
+            logger().error("LAN discovery could not start on UDP port " + NetherNetConstants.DISCOVERY_PORT + ". Another Bedrock "
+                + "server or client on this machine may hold that port; disable signaling.lan-discovery.enabled to turn discovery off.", e);
         }
     }
 
@@ -799,6 +927,7 @@ public final class NetherNetServer implements EventRegistrar {
             stopping = true;
             geyser.eventBus().unregisterAll(this);
             closeInbuiltResources();
+            closeLanResources();
             stopProvider();
         }
     }
@@ -838,6 +967,21 @@ public final class NetherNetServer implements EventRegistrar {
         if (signaling != null) signaling.close();
         if (inbuiltEventLoopGroup != null) inbuiltEventLoopGroup.shutdownGracefully();
         if (inbuiltInitialiser != null) inbuiltInitialiser.getEventLoopGroup().shutdownGracefully();
+    }
+
+    private void closeLanResources() {
+        Channel channel = lanChannel;
+        NetherNetDiscoverySignaling discovery = lanDiscovery;
+        EventLoopGroup group = lanEventLoopGroup;
+        NetherNetChannelInitialiser initialiser = lanInitialiser;
+        lanChannel = null;
+        lanDiscovery = null;
+        lanEventLoopGroup = null;
+        lanInitialiser = null;
+        if (channel != null) channel.close();
+        if (discovery != null) discovery.close();
+        if (group != null) group.shutdownGracefully();
+        if (initialiser != null) initialiser.getEventLoopGroup().shutdownGracefully();
     }
 
     private void closeNetworkResources() {

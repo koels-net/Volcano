@@ -41,14 +41,18 @@ import io.netty.util.concurrent.DefaultThreadFactory;
 import io.netty.util.concurrent.Future;
 import lombok.Getter;
 import org.cloudburstmc.netty.channel.raknet.RakChannelFactory;
+import org.cloudburstmc.netty.channel.raknet.RakConstants;
+import org.cloudburstmc.netty.channel.raknet.RakServerChannel;
 import org.cloudburstmc.netty.channel.raknet.config.DefaultRakServerThrottle;
 import org.cloudburstmc.netty.channel.raknet.config.RakChannelOption;
 import org.cloudburstmc.netty.channel.raknet.config.RakServerCookieMode;
 import org.cloudburstmc.netty.handler.codec.raknet.server.RakServerOfflineHandler;
+import org.cloudburstmc.netty.handler.codec.raknet.server.RakServerRateLimiter;
 import org.geysermc.geyser.GeyserImpl;
 import org.geysermc.geyser.api.event.connection.ConnectionRequestEvent;
 import org.geysermc.geyser.configuration.GeyserConfig;
 import org.geysermc.geyser.network.bedrock.raknet.Bootstraps;
+import org.geysermc.geyser.network.bedrock.raknet.GeyserRakServerRateLimiter;
 import org.geysermc.geyser.network.bedrock.raknet.RakConnectionRequestHandler;
 import org.geysermc.geyser.network.bedrock.raknet.RakPingHandler;
 import org.geysermc.geyser.network.bedrock.raknet.RakServerInitializer;
@@ -139,6 +143,15 @@ public final class RaknetServer {
             }
 
             Channel channel = f.channel();
+            // Don't disconnect connected players whose datagrams arrive in a burst, see GeyserRakServerRateLimiter
+            if (channel instanceof RakServerChannel rakChannel && channel.pipeline().get(RakServerRateLimiter.NAME) != null) {
+                channel.pipeline().replace(RakServerRateLimiter.NAME, RakServerRateLimiter.NAME, new GeyserRakServerRateLimiter(rakChannel));
+                GeyserImpl.getInstance().getLogger().debug("Using the burst-tolerant RakNet rate limiter");
+            } else {
+                GeyserImpl.getInstance().getLogger().debug("Not replacing the RakNet rate limiter: channel " + channel.getClass().getSimpleName()
+                    + ", limiter present? " + (channel.pipeline().get(RakServerRateLimiter.NAME) != null));
+            }
+
             // Add our handlers
             channel.pipeline()
                 .addBefore(RakServerOfflineHandler.NAME, RakConnectionRequestHandler.NAME, new RakConnectionRequestHandler(this))
@@ -202,6 +215,17 @@ public final class RaknetServer {
         ));
         this.geyser.getLogger().debug("Disabling RakNet rate limiting " + rakRateLimitingDisabled);
 
+        // RakNet sends what was written on its 10ms tick, even after a flush, unless auto flush is off.
+        // Turning it off sends every batch as soon as it's flushed, which saves ~5ms (up to 10ms) per packet.
+        // Acknowledgements and resends still go out on the tick.
+        boolean rakAutoFlush = Boolean.parseBoolean(System.getProperty("Geyser.RakAutoFlush", "false"));
+        this.geyser.getLogger().debug("Setting RakNet auto flush to " + rakAutoFlush);
+
+        // How long a player can go without sending anything before they're disconnected. Raise it for players on
+        // unreliable connections; the downside is that crashed clients stay online that much longer.
+        int rakSessionTimeout = positivePropOrDefault("Geyser.RakSessionTimeout", RakConstants.SESSION_TIMEOUT_MS);
+        this.geyser.getLogger().debug("Setting RakNet session timeout to " + rakSessionTimeout + "ms");
+
         RakServerInitializer serverInitializer = new RakServerInitializer(this.geyser, rakSendCookie);
         playerGroup = serverInitializer.getEventLoopGroup();
 
@@ -217,6 +241,8 @@ public final class RaknetServer {
             .option(RakChannelOption.RAK_SERVER_COOKIE_MODE, rakSendCookie ? RakServerCookieMode.ACTIVE : RakServerCookieMode.INVALID)
             .option(RakChannelOption.RAK_PROXY_PROTOCOL, this.proxied)
             .option(RakChannelOption.RAK_THROTTLE, rakRateLimitingDisabled ? null : new DefaultRakServerThrottle(maxConnectionsPerAddress, 4_000, 3))
+            .childOption(RakChannelOption.RAK_AUTO_FLUSH, rakAutoFlush)
+            .childOption(RakChannelOption.RAK_SESSION_TIMEOUT, (long) rakSessionTimeout)
             .childHandler(serverInitializer);
     }
 
