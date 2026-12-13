@@ -22,6 +22,8 @@ concurrency:
 
 jobs:
   build:
+    # Uses GeyserMC's secrets and release service; Volcano releases come from release.yml
+    if: github.repository == 'GeyserMC/Geyser'
     runs-on: ubuntu-latest
     steps:
       - name: Get Release Info

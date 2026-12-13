@@ -242,7 +242,9 @@ sourceSets {
 }
 
 fun isDevBuild(branch: String, repository: String): Boolean {
-    return branch != "master" || repository.equals("https://github.com/GeyserMC/Geyser", ignoreCase = true).not()
+    val repo = repository.removeSuffix(".git")
+    return branch != "master" || listOf("https://github.com/GeyserMC/Geyser", "https://github.com/koels-net/Volcano")
+        .none { repo.equals(it, ignoreCase = true) }
 }
 
 // Manual task to download the bedrock data files from the CloudburstMC/Data repository
